@@ -53,9 +53,17 @@
     var s = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
     if (!s) return { kind: 'empty', terms: [] };
 
-    var code = s.replace(/^\]C1/i, '').replace(/^\(00\)/, '').replace(/\s/g, '');
-    if (/^(00)?[0-9]{18}$/.test(code)) {
-      var sscc = code.slice(-18);
+    var code = s.replace(/[\u0000-\u001F\u007F]/g, '').replace(/^\]C1/i, '').replace(/^\(00\)/, '').replace(/\s/g, '');
+    var sscc = null;
+    if (/^(00)?[0-9]{18}$/.test(code)) sscc = code.slice(-18);
+    else {
+      // GS1-barcode met na de SSCC nog andere gegevens, bv. (00)SSCC(15)jjmmdd
+      // met de THT. Alleen de SSCC telt, zoals in Palletscan (v1.8.1). De
+      // scanner stuurt dit meestal zonder haakjes: "00" + 18 cijfers + "15" + 6.
+      var gs1 = /^00([0-9]{18})[0-9]{2}./.exec(code) || /^([0-9]{18})\([0-9]{2,4}\)./.exec(code);
+      if (gs1 && /^(\]C1)?(00|\(00\))/i.test(s.replace(/\s/g, ''))) sscc = gs1[1];
+    }
+    if (sscc) {
       return { kind: 'sscc', sscc: sscc, pal: parseInt(sscc.slice(from - 1, from - 1 + len), 10), terms: [] };
     }
     if (/^[0-9]{1,4}$/.test(s)) return { kind: 'digits', pal: parseInt(s, 10), terms: [s] };
