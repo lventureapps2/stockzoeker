@@ -6,7 +6,8 @@
  * Werking: de app start altijd meteen vanaf het toestel. Bij elke start met
  * netwerk worden alle bestanden samen opnieuw opgehaald; alleen als ze
  * ALLEMAAL binnen zijn, vervangen ze de oude. Een nieuwe versie is dus
- * zichtbaar vanaf de tweede start na de update, en nooit half.
+ * zichtbaar vanaf de tweede start na de update, en nooit half. Sneller: ⚙ >
+ * "Nieuwe versie zoeken" haalt alles meteen op, "Bijwerken" herstart de app.
  * Aanvragen naar Google gaan nooit via deze cache.
  *
  * Dit bestand staat in de map stockzoeker/ en bedient alleen die map. De
@@ -40,6 +41,19 @@ self.addEventListener('activate', function (event) {
       return Promise.all(keys.filter(function (k) { return k.indexOf('stockzoeker-') === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
     }).then(function () { return self.clients.claim(); })
   );
+});
+
+// Knop "Nieuwe versie zoeken" (⚙): nu alles opnieuw ophalen (alles of niets)
+// en antwoorden met de versie die daarna op het toestel klaarstaat.
+self.addEventListener('message', function (event) {
+  var port = event.ports && event.ports[0];
+  if (!port || !event.data || event.data.type !== 'update') return;
+  event.waitUntil(fetchShell().then(storeShell).then(function () {
+    return caches.open(CACHE).then(function (cache) { return cache.match('./index.html'); });
+  }).then(function (res) { return res ? res.text() : ''; }).then(function (html) {
+    var m = /APP_VERSION:\s*"([^"]+)"/.exec(html);
+    port.postMessage(m ? { ok: true, version: m[1] } : { ok: false, error: 'geen versie gevonden' });
+  }).catch(function (e) { port.postMessage({ ok: false, error: String(e && e.message || e) }); }));
 });
 
 self.addEventListener('fetch', function (event) {

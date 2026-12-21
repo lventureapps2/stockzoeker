@@ -16,7 +16,7 @@
    geen code, sleutel of opslag met Palletscan.
    ====================================================================== */
 var CONFIG = {
-  APP_VERSION: "1.1.0",
+  APP_VERSION: "1.2.0",
 
   /* --- Gegevens ophalen --------------------------------------------- */
   // Web-app-adres van het Stockzoeker-Apps Script in de stock-Sheet (eindigt op /exec).
@@ -210,6 +210,14 @@ var CONFIG = {
     <button type="button" id="sClose" class="sec">Sluiten</button>
   </div>
   <div id="dlgmsg"></div>
+
+  <h3>App-versie</h3>
+  <div id="sVersion"></div>
+  <div class="row2">
+    <button type="button" id="sUpd" class="sec">Nieuwe versie zoeken</button>
+    <button type="button" id="sUpdGo" hidden>Bijwerken</button>
+  </div>
+  <small>Zoekt op internet naar een nieuwe versie van de app en zet ze klaar. "Bijwerken" herstart de app met de nieuwe versie. De stocklijst op dit toestel blijft bewaard.</small>
 
   <h3>Gegevens op dit toestel</h3>
   <div id="sData"></div>
@@ -627,7 +635,7 @@ var CONFIG = {
     $('sMin').value = settings.min || CONFIG.REFRESH_MINUTES;
     $('sKeyHelp').textContent = CONFIG.READ_KEY ? 'Leeg laten om de sleutel uit index.html te gebruiken.' : 'Dezelfde sleutel als READ_KEY in Code.gs van de stock-Sheet. Typen of als barcode scannen.';
     $('sUrlHelp').textContent = CONFIG.ENDPOINT_URL ? 'Leeg laten om het adres uit index.html te gebruiken.' : 'Eindigt op /exec. Niet het adres van Palletscan.';
-    dlgMsg(''); fillData();
+    dlgMsg(''); fillData(); fillVersion();
     $('dlg').hidden = false;
   }
   function closeDialog() { $('dlg').hidden = true; dlgOpen = false; render(); keepFocus(); maybeFetch(); }
@@ -663,6 +671,58 @@ var CONFIG = {
     }, function () { dlgMsg('Geen antwoord. Controleer de wifi en het adres.', 'bad'); });
   });
   $('sClear').addEventListener('click', function () { clearData(); fillData(); dlgMsg('Gegevens gewist. Druk op Nu ophalen of F1.', 'ok'); });
+
+  /* Nieuwe versie zoeken en bijwerken (zelfde werking als Palletscan). De
+     service worker haalt alle bestanden samen opnieuw op (alles of niets) en
+     zegt welke versie nu klaar staat. Zonder service worker (pc, test) wordt
+     alleen index.html gelezen. */
+  var updFound = '';
+  function fillVersion() {
+    $('sVersion').textContent = 'Deze app: v' + CONFIG.APP_VERSION + (updFound ? ' · klaar op het toestel: v' + updFound : '');
+    $('sUpdGo').hidden = !updFound;
+    if (updFound) $('sUpdGo').textContent = 'Bijwerken naar v' + updFound;
+  }
+  function versionOf(html) {
+    var m = /APP_VERSION:\s*"([^"]+)"/.exec(String(html || ''));
+    return m ? m[1] : '';
+  }
+  function latestVersion() {
+    var ctrl = navigator.serviceWorker && navigator.serviceWorker.controller;
+    if (ctrl && typeof MessageChannel !== 'undefined') {
+      try { navigator.serviceWorker.getRegistration().then(function (r) { if (r) r.update().catch(function () {}); }); } catch (e) {}
+      return new Promise(function (resolve, reject) {
+        var ch = new MessageChannel();
+        var t = setTimeout(function () { reject(new Error('timeout')); }, CONFIG.FETCH_TIMEOUT_MS);
+        ch.port1.onmessage = function (e) {
+          clearTimeout(t);
+          if (e.data && e.data.ok && e.data.version) resolve(e.data.version); else reject(new Error((e.data && e.data.error) || 'mislukt'));
+        };
+        ctrl.postMessage({ type: 'update' }, [ch.port2]);
+      });
+    }
+    return fetch('index.html?nieuw=' + Date.now(), { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (t) { var v = versionOf(t); if (!v) throw new Error('geen versie gevonden'); return v; });
+  }
+  $('sUpd').addEventListener('click', function () {
+    if (navigator.onLine === false) { dlgMsg('Geen verbinding. Probeer opnieuw met wifi of 4G.', 'bad'); return; }
+    dlgMsg('Nieuwe versie zoeken…');
+    $('sUpd').disabled = true;
+    latestVersion().then(function (v) {
+      $('sUpd').disabled = false;
+      if (v === CONFIG.APP_VERSION) { updFound = ''; fillVersion(); dlgMsg('Je hebt de nieuwste versie (v' + v + ').', 'ok'); return; }
+      updFound = v; fillVersion();
+      dlgMsg('Nieuwe versie v' + v + ' staat klaar. Druk op "Bijwerken".', 'ok');
+    }, function () {
+      $('sUpd').disabled = false;
+      dlgMsg('Zoeken mislukt. Controleer de verbinding en probeer opnieuw.', 'bad');
+    });
+  });
+  $('sUpdGo').addEventListener('click', function () {
+    dlgMsg('Bijwerken…');
+    location.reload();
+  });
 
   /* ------------------------------------------------------------------
      Start
